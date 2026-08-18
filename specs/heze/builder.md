@@ -23,5 +23,7 @@ builder" to implement Heze.
 `bid.inclusion_list_bits` based on the builder's inclusion list view, which
 comprises all valid and non-equivocating inclusion lists they have observed.
 
-1. Set `bid.inclusion_list_bits` to
-   `get_inclusion_list_bits(get_inclusion_list_store(), state, Slot(bid.slot - 1), only_timely=False)`.
+1. If `is_inclusion_list_enforcement_slot(bid.slot)`, set
+   `bid.inclusion_list_bits` to
+   `get_inclusion_list_bits(get_inclusion_list_store(), state, get_inclusion_list_source_slot(bid.slot), only_timely=False)`.
+   Otherwise set `bid.inclusion_list_bits` to all zero.

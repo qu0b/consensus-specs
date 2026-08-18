@@ -43,11 +43,11 @@ specifications of previous upgrades, and assumes them as pre-requisite.
 
 ## Configuration
 
-| Name                                        | Value                     | Description                                                     |
-| ------------------------------------------- | ------------------------- | --------------------------------------------------------------- |
-| `MAX_REQUEST_INCLUSION_LIST`                | `Uint64(2**4)` (= 16)     | Maximum number of inclusion lists in a single request           |
-| `MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS`    | `Slot(1)`                 | Minimum slot range over which a node must serve inclusion lists |
-| `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST` | `Uint64(2**13)` (= 8,192) | Maximum size of the inclusion list's transactions in bytes      |
+| Name                                        | Value                     | Description                                                                                                |
+| ------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `MAX_REQUEST_INCLUSION_LIST`                | `Uint64(2**4)` (= 16)     | Maximum number of inclusion lists in a single request                                                      |
+| `MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS`    | `Slot(1)`                 | Minimum slot range over which a node must serve inclusion lists (see `get_inclusion_list_retention_slots`) |
+| `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST` | `Uint64(2**13)` (= 8,192) | Maximum size of the inclusion list's transactions in bytes                                                 |
 
 ## Types
 
@@ -109,9 +109,12 @@ are given in this table:
 The following validations are added, assuming the alias
 `bid = signed_execution_payload_bid.message`:
 
-- _[IGNORE]_ `bid.inclusion_list_bits` is inclusive of the node's view of
-  inclusion lists for the slot preceding the bid's slot -- i.e.
-  `is_inclusion_list_bits_inclusive(get_inclusion_list_store(), state, Slot(bid.slot - 1), bid.inclusion_list_bits, only_timely=True)`
+- _[REJECT]_ If `is_inclusion_list_enforcement_slot(bid.slot)` returns `False`,
+  `bid.inclusion_list_bits` is all zero.
+- _[IGNORE]_ If `is_inclusion_list_enforcement_slot(bid.slot)` returns `True`,
+  `bid.inclusion_list_bits` is inclusive of the node's view of inclusion lists
+  for the bid's source slot -- i.e.
+  `is_inclusion_list_bits_inclusive(get_inclusion_list_store(), state, get_inclusion_list_source_slot(bid.slot), bid.inclusion_list_bits, only_timely=True)`
   returns `True`, where `state` is the head state corresponding to processing
   the block up to the current slot as determined by the fork choice.
 
@@ -126,6 +129,8 @@ the network, assuming the alias `message = signed_inclusion_list.message`:
 - _[IGNORE]_ The slot `message.slot` is equal to the current slot (with a
   `MAXIMUM_GOSSIP_CLOCK_DISPARITY` allowance), i.e.
   `message.slot == current_slot`.
+- _[REJECT]_ An inclusion list committee is seated for `message.slot`, i.e.
+  `is_inclusion_list_slot(message.slot)` returns `True`.
 - _[IGNORE]_ The `message` is either the first or second valid message received
   from the validator with index `message.validator_index`.
 - _[IGNORE]_ The block with root `message.dependent_root` has been seen (via
@@ -235,7 +240,7 @@ The response MUST consist of zero or more `response_chunk`. Each successful
 
 Clients MUST support requesting inclusion lists since `minimum_request_slot`,
 where
-`minimum_request_slot = max(current_slot - MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS, compute_start_slot_at_epoch(HEZE_FORK_EPOCH))`.
+`minimum_request_slot = max(current_slot - get_inclusion_list_retention_slots(), compute_start_slot_at_epoch(HEZE_FORK_EPOCH))`.
 If `slot` in the request content references a slot earlier than
 `minimum_request_slot`, peers MAY respond with error code
 `3: ResourceUnavailable` or not include the inclusion lists in the response.

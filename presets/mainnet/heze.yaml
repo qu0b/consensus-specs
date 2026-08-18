@@ -4,6 +4,8 @@
 # ---------------------------------------------------------------
 # 2**4 (= 16) validators
 INCLUSION_LIST_COMMITTEE_SIZE: 16
+# 2**0 (= 1) slots
+INCLUSION_LIST_PERIOD_SLOTS: 1
 
 # Type-specific SSZ bounds
 # ---------------------------------------------------------------

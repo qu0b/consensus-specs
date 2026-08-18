@@ -17,10 +17,16 @@
     - [`InclusionList`](#inclusionlist)
     - [`SignedInclusionList`](#signedinclusionlist)
   - [Modified containers](#modified-containers)
+    - [`PayloadAttestationData`](#payloadattestationdata)
     - [`ExecutionPayloadBid`](#executionpayloadbid)
     - [`SignedExecutionPayloadBid`](#signedexecutionpayloadbid)
     - [`BeaconState`](#beaconstate)
 - [Helpers](#helpers)
+  - [Inclusion list periodicity](#inclusion-list-periodicity)
+    - [New `is_inclusion_list_slot`](#new-is_inclusion_list_slot)
+    - [New `is_inclusion_list_enforcement_slot`](#new-is_inclusion_list_enforcement_slot)
+    - [New `get_inclusion_list_retention_slots`](#new-get_inclusion_list_retention_slots)
+    - [New `get_inclusion_list_source_slot`](#new-get_inclusion_list_source_slot)
   - [Predicates](#predicates)
     - [New `is_valid_inclusion_list_signature`](#new-is_valid_inclusion_list_signature)
   - [Beacon state accessors](#beacon-state-accessors)
@@ -75,6 +81,23 @@ class InclusionListCommittee(Vector[ValidatorIndex, INCLUSION_LIST_COMMITTEE_SIZ
 | Name                            | Value                 |
 | ------------------------------- | --------------------- |
 | `INCLUSION_LIST_COMMITTEE_SIZE` | `Uint64(2**4)` (= 16) |
+| `INCLUSION_LIST_PERIOD_SLOTS`   | `Uint64(2**0)` (= 1)  |
+
+`INCLUSION_LIST_PERIOD_SLOTS` is the number of slots between consecutive
+inclusion list committees. A value of `1` reproduces the behaviour of running an
+inclusion list committee in every slot. For `k = INCLUSION_LIST_PERIOD_SLOTS`,
+committees are seated at slots `s` with `s % k == 0`, and the payload at slot
+`s` is checked against the inclusion lists of slot `s - k`. Raising `k` while
+raising `INCLUSION_LIST_COMMITTEE_SIZE` by the same factor holds the bandwidth
+cost per epoch and the epoch-level `1-out-of-N` honesty assumption constant,
+while reducing the number of fork choice enforcement events per epoch by a
+factor of `k`.
+
+Raising `k` also widens the inclusion list retention window, since the payload
+at slot `s` is checked against the lists of slot `s - k`; see
+`get_inclusion_list_retention_slots`. A configuration whose retention window is
+shorter than `k` would let a node prune the lists it is about to enforce
+against, and every enforcement slot would pass vacuously.
 
 ## Containers
 
@@ -99,6 +122,29 @@ class SignedInclusionList(Container):
 ```
 
 ### Modified containers
+
+#### `PayloadAttestationData`
+
+*Note*: `PayloadAttestationData` is extended with `inclusion_list_unsatisfied`
+so that the PTC's view on inclusion list satisfaction is aggregated in exactly
+the same way as its view on payload timeliness and data availability.
+
+*Note*: The field is stated negatively so that its zero value is inert. A vote
+of `True` is an affirmative accusation that the payload omitted a transaction it
+could have included; `False` is the absence of an accusation, which is also what
+a member votes when it cannot form a judgement. Naming the field positively
+would make the SSZ default an accusation, so that any construction path which
+neglects to set it would silently withhold a payload.
+
+```python
+class PayloadAttestationData(Container):
+    beacon_block_root: Root
+    slot: Slot
+    payload_present: Boolean
+    blob_data_available: Boolean
+    # [New in Heze:EIP7805]
+    inclusion_list_unsatisfied: Boolean
+```
 
 #### `ExecutionPayloadBid`
 
@@ -184,6 +230,60 @@ class BeaconState(ProgressiveContainer(active_fields=[1] * 46)):
 
 ## Helpers
 
+### Inclusion list periodicity
+
+#### New `is_inclusion_list_slot`
+
+```python
+def is_inclusion_list_slot(slot: Slot) -> bool:
+    """
+    Return whether an inclusion list committee is seated for the given ``slot``.
+    """
+    return slot % INCLUSION_LIST_PERIOD_SLOTS == 0
+```
+
+#### New `is_inclusion_list_enforcement_slot`
+
+*Note*: The payload of an enforcement slot is checked against the inclusion
+lists of the preceding inclusion list slot. With
+`INCLUSION_LIST_PERIOD_SLOTS == 1` every slot past genesis is an enforcement
+slot, which is the behaviour of the mechanism as originally specified.
+
+```python
+def is_inclusion_list_enforcement_slot(slot: Slot) -> bool:
+    """
+    Return whether the payload for the given ``slot`` is subject to the
+    inclusion list constraints.
+    """
+    return slot >= INCLUSION_LIST_PERIOD_SLOTS and is_inclusion_list_slot(slot)
+```
+
+#### New `get_inclusion_list_retention_slots`
+
+*Note*: The retention window must cover the enforcement period, otherwise a node
+may prune the inclusion lists it is about to enforce against.
+
+```python
+def get_inclusion_list_retention_slots() -> Slot:
+    """
+    Return the minimum number of slots beyond an inclusion list's slot for which
+    it must be retained and served.
+    """
+    return Slot(max(MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS, INCLUSION_LIST_PERIOD_SLOTS))
+```
+
+#### New `get_inclusion_list_source_slot`
+
+```python
+def get_inclusion_list_source_slot(slot: Slot) -> Slot:
+    """
+    Return the slot whose inclusion lists constrain the payload for the given
+    enforcement ``slot``.
+    """
+    assert is_inclusion_list_enforcement_slot(slot)
+    return Slot(slot - INCLUSION_LIST_PERIOD_SLOTS)
+```
+
 ### Predicates
 
 #### New `is_valid_inclusion_list_signature`
@@ -212,6 +312,9 @@ def get_inclusion_list_committee(state: BeaconState, slot: Slot) -> InclusionLis
     """
     Get the inclusion list committee for the given ``slot``.
     """
+    # [New in Heze:EIP7805]
+    # A committee is only seated on inclusion list slots
+    assert is_inclusion_list_slot(slot)
     epoch = compute_epoch_at_slot(slot)
     indices: list[ValidatorIndex] = []
     # Concatenate all committees for this slot in order
