@@ -43,9 +43,9 @@ This is the modification of the fork choice accompanying the Heze upgrade.
 
 ## Constants
 
-| Name                                   | Value                           |
-| -------------------------------------- | ------------------------------- |
-| `INCLUSION_LIST_UNSATISFIED_THRESHOLD` | `Uint64(PTC_SIZE // 2)` (= 256) |
+| Name                                   | Value                               |
+| -------------------------------------- | ----------------------------------- |
+| `INCLUSION_LIST_UNSATISFIED_THRESHOLD` | `Uint64(PTC_SIZE * 2 // 3)` (= 341) |
 
 ## Protocols
 
@@ -355,8 +355,24 @@ deliberate trade. Requiring a positive quorum would make every inclusion list
 enforcement slot fail closed on low PTC participation, converting a
 censorship-resistance mechanism into a liveness dependency -- which is the
 failure mode this change exists to remove. Suppressing a PTC majority already
-defeats payload timeliness and data availability, so this adds no new attack
-that the surrounding mechanism does not already assume away.
+defeats payload timeliness and data availability, so vote *suppression* is not a
+new capability.
+
+*Note*: Vote *fabrication*, however, **is** a new capability and must be stated
+plainly. The inclusion list veto is an unconditional early return: unlike the
+timeliness and data availability votes, which only clear the first disjunct of
+`should_extend_payload` and are rescued by the proposer boost fallbacks, a
+successful accusation withholds the payload outright. That unconditionality is
+inherited from the mechanism as originally specified and is deliberate -- it is
+what makes the enforcement fork-choice enforced rather than advisory, and
+folding it into the first disjunct would let a censoring builder colluding with
+the next proposer bypass the mechanism entirely. But moving the judgement from a
+node-local computation to a signed vote means a colluding subset of the PTC can
+now reach for that veto, which it previously could not. Two mitigations apply:
+the threshold is a supermajority rather than a simple majority, and the veto is
+gated on enforcement slots. Under genuine censorship *every* honest PTC member
+accuses, so a supermajority threshold costs nothing for real enforcement while
+substantially raising the bar for a fabricated one.
 
 ```python
 def payload_inclusion_list_unsatisfied(store: Store, root: Root) -> bool:
@@ -367,6 +383,10 @@ def payload_inclusion_list_unsatisfied(store: Store, root: Root) -> bool:
     """
     # The beacon block root must be known
     assert root in store.payload_inclusion_list_unsatisfied_vote
+
+    # A payload outside an enforcement slot is unconstrained and cannot be vetoed
+    if not is_inclusion_list_enforcement_slot(store.blocks[root].slot):
+        return False
 
     # If the payload is not locally available, it cannot be extended
     if not is_payload_verified(store, root):
@@ -430,7 +450,7 @@ def on_inclusion_list(store: Store, signed_inclusion_list: SignedInclusionList) 
 
     # The slot must be within the retention window
     assert inclusion_list.slot <= current_slot
-    assert inclusion_list.slot + MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS >= current_slot
+    assert inclusion_list.slot + get_inclusion_list_retention_slots() >= current_slot
 
     # The dependent block must be known
     assert inclusion_list.dependent_root in store.block_states

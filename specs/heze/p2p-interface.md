@@ -43,11 +43,11 @@ specifications of previous upgrades, and assumes them as pre-requisite.
 
 ## Configuration
 
-| Name                                        | Value                     | Description                                                     |
-| ------------------------------------------- | ------------------------- | --------------------------------------------------------------- |
-| `MAX_REQUEST_INCLUSION_LIST`                | `Uint64(2**4)` (= 16)     | Maximum number of inclusion lists in a single request           |
-| `MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS`    | `Slot(1)`                 | Minimum slot range over which a node must serve inclusion lists |
-| `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST` | `Uint64(2**13)` (= 8,192) | Maximum size of the inclusion list's transactions in bytes      |
+| Name                                        | Value                     | Description                                                                                                |
+| ------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `MAX_REQUEST_INCLUSION_LIST`                | `Uint64(2**4)` (= 16)     | Maximum number of inclusion lists in a single request                                                      |
+| `MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS`    | `Slot(1)`                 | Minimum slot range over which a node must serve inclusion lists (see `get_inclusion_list_retention_slots`) |
+| `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST` | `Uint64(2**13)` (= 8,192) | Maximum size of the inclusion list's transactions in bytes                                                 |
 
 ## Types
 
@@ -240,7 +240,7 @@ The response MUST consist of zero or more `response_chunk`. Each successful
 
 Clients MUST support requesting inclusion lists since `minimum_request_slot`,
 where
-`minimum_request_slot = max(current_slot - MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS, compute_start_slot_at_epoch(HEZE_FORK_EPOCH))`.
+`minimum_request_slot = max(current_slot - get_inclusion_list_retention_slots(), compute_start_slot_at_epoch(HEZE_FORK_EPOCH))`.
 If `slot` in the request content references a slot earlier than
 `minimum_request_slot`, peers MAY respond with error code
 `3: ResourceUnavailable` or not include the inclusion lists in the response.

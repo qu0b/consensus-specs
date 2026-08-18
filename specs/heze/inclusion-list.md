@@ -107,8 +107,12 @@ in the `InclusionList` matches the one calculated from the given `state`. When
 the p2p network are considered; otherwise, timeliness is not considered.
 
 *Note*: Inclusion lists MUST be retained for at least
-`MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS` slots beyond their slot, after which
-they MAY be pruned.
+`get_inclusion_list_retention_slots()` slots beyond their slot, after which they
+MAY be pruned. The retention window must cover the enforcement period: with
+`INCLUSION_LIST_PERIOD_SLOTS = k`, the payload at an enforcement slot `s` is
+checked against the inclusion lists of slot `s - k`, so a window shorter than
+`k` would let a node prune the very lists it is about to enforce against and
+every enforcement slot would pass vacuously.
 
 ```python
 def get_inclusion_list_transactions(

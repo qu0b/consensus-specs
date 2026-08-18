@@ -25,6 +25,7 @@
   - [Inclusion list periodicity](#inclusion-list-periodicity)
     - [New `is_inclusion_list_slot`](#new-is_inclusion_list_slot)
     - [New `is_inclusion_list_enforcement_slot`](#new-is_inclusion_list_enforcement_slot)
+    - [New `get_inclusion_list_retention_slots`](#new-get_inclusion_list_retention_slots)
     - [New `get_inclusion_list_source_slot`](#new-get_inclusion_list_source_slot)
   - [Predicates](#predicates)
     - [New `is_valid_inclusion_list_signature`](#new-is_valid_inclusion_list_signature)
@@ -91,6 +92,12 @@ raising `INCLUSION_LIST_COMMITTEE_SIZE` by the same factor holds the bandwidth
 cost per epoch and the epoch-level `1-out-of-N` honesty assumption constant,
 while reducing the number of fork choice enforcement events per epoch by a
 factor of `k`.
+
+Raising `k` also widens the inclusion list retention window, since the payload
+at slot `s` is checked against the lists of slot `s - k`; see
+`get_inclusion_list_retention_slots`. A configuration whose retention window is
+shorter than `k` would let a node prune the lists it is about to enforce
+against, and every enforcement slot would pass vacuously.
 
 ## Containers
 
@@ -249,6 +256,20 @@ def is_inclusion_list_enforcement_slot(slot: Slot) -> bool:
     inclusion list constraints.
     """
     return slot >= INCLUSION_LIST_PERIOD_SLOTS and is_inclusion_list_slot(slot)
+```
+
+#### New `get_inclusion_list_retention_slots`
+
+*Note*: The retention window must cover the enforcement period, otherwise a node
+may prune the inclusion lists it is about to enforce against.
+
+```python
+def get_inclusion_list_retention_slots() -> Slot:
+    """
+    Return the minimum number of slots beyond an inclusion list's slot for which
+    it must be retained and served.
+    """
+    return Slot(max(MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS, INCLUSION_LIST_PERIOD_SLOTS))
 ```
 
 #### New `get_inclusion_list_source_slot`
