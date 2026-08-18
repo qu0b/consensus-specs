@@ -19,7 +19,9 @@
     - [Constructing the `BeaconBlockBody`](#constructing-the-beaconblockbody)
       - [Signed execution payload bid](#signed-execution-payload-bid)
       - [ExecutionPayload](#executionpayload)
+  - [Payload timeliness attestation](#payload-timeliness-attestation)
   - [Inclusion list proposal](#inclusion-list-proposal)
+    - [Selecting inclusion list transactions](#selecting-inclusion-list-transactions)
     - [Constructing the `SignedInclusionList`](#constructing-the-signedinclusionlist)
 
 <!-- mdformat-toc end -->
@@ -92,6 +94,10 @@ def get_inclusion_list_committee_assignment(
 
     start_slot = compute_start_slot_at_epoch(epoch)
     for slot in range(start_slot, start_slot + SLOTS_PER_EPOCH):
+        # [New in Heze:EIP7805]
+        # A committee is only seated on inclusion list slots
+        if not is_inclusion_list_slot(Slot(slot)):
+            continue
         if validator_index in get_inclusion_list_committee(state, Slot(slot)):
             return Slot(slot)
     return None
@@ -115,8 +121,10 @@ that `bid.inclusion_list_bits` must satisfy `is_inclusion_list_bits_inclusive()`
 with respect to the proposer's inclusion list view, which comprises all valid
 and non-equivocating inclusion lists they have observed.
 
-- The `bid.inclusion_list_bits` must satisfy
-  `is_inclusion_list_bits_inclusive(get_inclusion_list_store(), state, slot - 1, bid.inclusion_list_bits, only_timely=False)`.
+- If `is_inclusion_list_enforcement_slot(slot)`, the `bid.inclusion_list_bits`
+  must satisfy
+  `is_inclusion_list_bits_inclusive(get_inclusion_list_store(), state, get_inclusion_list_source_slot(slot), bid.inclusion_list_bits, only_timely=False)`.
+  Otherwise `bid.inclusion_list_bits` must be all zero.
 
 ##### ExecutionPayload
 
@@ -157,6 +165,17 @@ def prepare_execution_payload(
         withdrawals = state.payload_expected_withdrawals
         head_block_hash = parent_bid.parent_block_hash
 
+    # [New in Heze:EIP7805]
+    # Collect the inclusion list transactions to satisfy
+    inclusion_list_transactions: Sequence[Transaction] = []
+    if is_inclusion_list_enforcement_slot(state.slot):
+        inclusion_list_transactions = get_inclusion_list_transactions(
+            get_inclusion_list_store(),
+            state,
+            get_inclusion_list_source_slot(state.slot),
+            only_timely=False,
+        )
+
     # Set the forkchoice head and initiate the payload build process
     payload_attributes = PayloadAttributes(
         timestamp=compute_time_at_slot(state, state.slot),
@@ -167,9 +186,7 @@ def prepare_execution_payload(
         slot_number=state.slot,
         target_gas_limit=target_gas_limit,
         # [New in Heze:EIP7805]
-        inclusion_list_transactions=get_inclusion_list_transactions(
-            get_inclusion_list_store(), state, Slot(state.slot - 1), only_timely=False
-        ),
+        inclusion_list_transactions=inclusion_list_transactions,
     )
     return execution_engine.notify_forkchoice_updated(
         head_block_hash=head_block_hash,
@@ -178,6 +195,23 @@ def prepare_execution_payload(
         payload_attributes=payload_attributes,
     )
 ```
+
+### Payload timeliness attestation
+
+*Note*: The only change made to `PayloadAttestationMessage` is the addition of
+`data.inclusion_list_satisfied`.
+
+When constructing the `PayloadAttestationMessage`, in addition to the fields set
+in the Gloas specification:
+
+- Set `data.inclusion_list_satisfied` to
+  `is_payload_inclusion_list_satisfied(store, data.beacon_block_root)` if the
+  payload for `data.beacon_block_root` is available, and to `True` otherwise.
+
+*Note*: A PTC member votes `True` when it cannot form a judgement. A vote of
+`False` is an affirmative claim that the payload omitted a transaction it could
+have included. This keeps the threshold in `payload_inclusion_list_satisfaction`
+a threshold of positive accusations.
 
 ### Inclusion list proposal
 
@@ -192,6 +226,31 @@ create and broadcast the `signed_inclusion_list` to the global `inclusion_list`
 subnet by `get_inclusion_list_due_ms()` milliseconds into the slot, built
 against the block for the current slot if it has been processed and confirmed as
 head, or against the local head returned by `get_head()` otherwise.
+
+Committees are only seated on slots for which `is_inclusion_list_slot(slot)`
+returns `True`.
+
+#### Selecting inclusion list transactions
+
+The rules for selecting transactions remain at the discretion of implementers,
+but an honest validator SHOULD restrict its inclusion list to transactions that
+are plausibly being censored, rather than to any pending transaction.
+Specifically, a validator SHOULD only include a transaction that:
+
+- has been in the node's public mempool for at least `2 * SLOTS_PER_EPOCH`
+  slots, and
+- pays at least the current base fee.
+
+This is guidance, not a rule: it cannot be verified by a receiving node, and the
+worst case remains bounded by `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`. Its
+purpose is to make the *expected* cost of the mechanism proportional to the
+problem it addresses. A transaction paying the market rate does not remain
+pending for two epochs on an uncensored chain, so under this rule inclusion
+lists are empty in the common case. Empty inclusion lists reduce the gossip load
+to bare signatures and reduce `is_inclusion_list_satisfied` to a check over the
+empty set, so the execution-layer predicate -- the largest new cross-client
+divergence surface in this fork -- is only exercised when censorship is actually
+occurring.
 
 #### Constructing the `SignedInclusionList`
 

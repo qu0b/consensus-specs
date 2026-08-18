@@ -109,9 +109,12 @@ are given in this table:
 The following validations are added, assuming the alias
 `bid = signed_execution_payload_bid.message`:
 
-- _[IGNORE]_ `bid.inclusion_list_bits` is inclusive of the node's view of
-  inclusion lists for the slot preceding the bid's slot -- i.e.
-  `is_inclusion_list_bits_inclusive(get_inclusion_list_store(), state, Slot(bid.slot - 1), bid.inclusion_list_bits, only_timely=True)`
+- _[REJECT]_ If `is_inclusion_list_enforcement_slot(bid.slot)` returns `False`,
+  `bid.inclusion_list_bits` is all zero.
+- _[IGNORE]_ If `is_inclusion_list_enforcement_slot(bid.slot)` returns `True`,
+  `bid.inclusion_list_bits` is inclusive of the node's view of inclusion lists
+  for the bid's source slot -- i.e.
+  `is_inclusion_list_bits_inclusive(get_inclusion_list_store(), state, get_inclusion_list_source_slot(bid.slot), bid.inclusion_list_bits, only_timely=True)`
   returns `True`, where `state` is the head state corresponding to processing
   the block up to the current slot as determined by the fork choice.
 
@@ -126,6 +129,8 @@ the network, assuming the alias `message = signed_inclusion_list.message`:
 - _[IGNORE]_ The slot `message.slot` is equal to the current slot (with a
   `MAXIMUM_GOSSIP_CLOCK_DISPARITY` allowance), i.e.
   `message.slot == current_slot`.
+- _[REJECT]_ An inclusion list committee is seated for `message.slot`, i.e.
+  `is_inclusion_list_slot(message.slot)` returns `True`.
 - _[IGNORE]_ The `message` is either the first or second valid message received
   from the validator with index `message.validator_index`.
 - _[IGNORE]_ The block with root `message.dependent_root` has been seen (via
