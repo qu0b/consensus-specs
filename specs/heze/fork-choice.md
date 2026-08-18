@@ -43,9 +43,9 @@ This is the modification of the fork choice accompanying the Heze upgrade.
 
 ## Constants
 
-| Name                                   | Value                               |
-| -------------------------------------- | ----------------------------------- |
-| `INCLUSION_LIST_UNSATISFIED_THRESHOLD` | `Uint64(PTC_SIZE * 2 // 3)` (= 341) |
+| Name                                   | Value                           |
+| -------------------------------------- | ------------------------------- |
+| `INCLUSION_LIST_UNSATISFIED_THRESHOLD` | `Uint64(PTC_SIZE // 2)` (= 256) |
 
 ## Protocols
 
@@ -368,11 +368,45 @@ what makes the enforcement fork-choice enforced rather than advisory, and
 folding it into the first disjunct would let a censoring builder colluding with
 the next proposer bypass the mechanism entirely. But moving the judgement from a
 node-local computation to a signed vote means a colluding subset of the PTC can
-now reach for that veto, which it previously could not. Two mitigations apply:
-the threshold is a supermajority rather than a simple majority, and the veto is
-gated on enforcement slots. Under genuine censorship *every* honest PTC member
-accuses, so a supermajority threshold costs nothing for real enforcement while
-substantially raising the bar for a fabricated one.
+now reach for that veto, which it previously could not.
+
+*Note*: **The value of `INCLUSION_LIST_UNSATISFIED_THRESHOLD` is an open
+question, and no value is good at both of the things it controls.** Raising it
+hardens the mechanism against a fabricated veto. Lowering it hardens the
+mechanism against censorship when honest members disagree. The same parameter
+governs both, and they pull in opposite directions.
+
+The second effect is the more dangerous one, and it is specific to aggregation.
+This document's premise is that honest members *do* diverge -- on which
+inclusion lists arrived before the freeze deadline, and on the counterfactual
+`is_inclusion_list_satisfied` predicate. Members that never received the payload
+envelope vote `False` per the honest validator guide, which counts toward
+exoneration rather than abstention. So under genuine censorship with material
+honest divergence, accusations can fall below the threshold, and then **every**
+node extends the censoring payload unanimously. In that regime aggregation is
+strictly weaker than the node-local rule it replaces, under which the divergent
+honest minority at least withheld locally. Aggregation trades a guaranteed
+partial enforcement for an all-or-nothing one; that is the real cost of this
+change and it must not be papered over.
+
+The value is therefore set to `PTC_SIZE // 2`, matching
+`PAYLOAD_TIMELY_THRESHOLD` and `DATA_AVAILABILITY_TIMELY_THRESHOLD`, on the
+grounds that parity with the votes this mechanism is modelled on is the only
+defensible default absent measurements. An earlier revision of this document
+used a supermajority and justified it by asserting that under genuine censorship
+every honest member accuses. That argument is circular -- it assumes away the
+divergence that motivates aggregation in the first place -- and is withdrawn.
+
+Note also that the enforcement-slot gate below is inert at the shipped default
+`INCLUSION_LIST_PERIOD_SLOTS = 1`, where every slot past genesis is an
+enforcement slot. It bounds the veto only for `k > 1`.
+
+One candidate resolution, not adopted here: give the vote a third state by
+adding an explicit "judged" bit, so that members which could not form a
+judgement abstain rather than counting toward exoneration, and threshold
+accusations against the number of judging members. This removes the dilution
+effect, but makes the denominator adversary-influenceable, which may simply move
+the problem. It needs analysis before it is worth specifying.
 
 ```python
 def payload_inclusion_list_unsatisfied(store: Store, root: Root) -> bool:
