@@ -199,19 +199,19 @@ def prepare_execution_payload(
 ### Payload timeliness attestation
 
 *Note*: The only change made to `PayloadAttestationMessage` is the addition of
-`data.inclusion_list_satisfied`.
+`data.inclusion_list_unsatisfied`.
 
 When constructing the `PayloadAttestationMessage`, in addition to the fields set
 in the Gloas specification:
 
-- Set `data.inclusion_list_satisfied` to
-  `is_payload_inclusion_list_satisfied(store, data.beacon_block_root)` if the
-  payload for `data.beacon_block_root` is available, and to `True` otherwise.
+- Set `data.inclusion_list_unsatisfied` to `True` if the payload for
+  `data.beacon_block_root` is available and
+  `is_payload_inclusion_list_satisfied(store, data.beacon_block_root)` returns
+  `False`. Otherwise set it to `False`.
 
-*Note*: A PTC member votes `True` when it cannot form a judgement. A vote of
-`False` is an affirmative claim that the payload omitted a transaction it could
-have included. This keeps the threshold in `payload_inclusion_list_satisfaction`
-a threshold of positive accusations.
+*Note*: A PTC member votes `False` when it cannot form a judgement, so the
+threshold in `payload_inclusion_list_unsatisfied` counts affirmative accusations
+rather than absences.
 
 ### Inclusion list proposal
 

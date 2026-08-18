@@ -18,7 +18,7 @@
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [New `record_payload_inclusion_list_satisfaction`](#new-record_payload_inclusion_list_satisfaction)
   - [New `is_payload_inclusion_list_satisfied`](#new-is_payload_inclusion_list_satisfied)
-  - [New `payload_inclusion_list_satisfaction`](#new-payload_inclusion_list_satisfaction)
+  - [New `payload_inclusion_list_unsatisfied`](#new-payload_inclusion_list_unsatisfied)
   - [Modified `should_extend_payload`](#modified-should_extend_payload)
   - [New `get_inclusion_list_due_ms`](#new-get_inclusion_list_due_ms)
 - [Handlers](#handlers)
@@ -43,9 +43,9 @@ This is the modification of the fork choice accompanying the Heze upgrade.
 
 ## Constants
 
-| Name                                    | Value                           |
-| --------------------------------------- | ------------------------------- |
-| `INCLUSION_LIST_SATISFACTION_THRESHOLD` | `Uint64(PTC_SIZE // 2)` (= 256) |
+| Name                                   | Value                           |
+| -------------------------------------- | ------------------------------- |
+| `INCLUSION_LIST_UNSATISFIED_THRESHOLD` | `Uint64(PTC_SIZE // 2)` (= 256) |
 
 ## Protocols
 
@@ -224,7 +224,7 @@ class Store:
     # [New in Heze:EIP7805]
     payload_inclusion_list_satisfaction: Dict[Root, Boolean]
     # [New in Heze:EIP7805]
-    payload_inclusion_list_satisfaction_vote: Dict[Root, list[Optional[Boolean]]]
+    payload_inclusion_list_unsatisfied_vote: Dict[Root, list[Optional[Boolean]]]
 ```
 
 ### Modified `get_forkchoice_store`
@@ -258,7 +258,7 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         # [New in Heze:EIP7805]
         payload_inclusion_list_satisfaction={},
         # [New in Heze:EIP7805]
-        payload_inclusion_list_satisfaction_vote={},
+        payload_inclusion_list_unsatisfied_vote={},
     )
 ```
 
@@ -280,8 +280,8 @@ affect payload validation. A valid payload that fails to satisfy those
 constraints remains valid, but fork choice does not extend it.
 
 *Note*: This is the node's **local** determination. It is what a PTC member
-signs over in `PayloadAttestationData.inclusion_list_satisfied`. Fork choice
-does not consult it directly; see `payload_inclusion_list_satisfaction`.
+signs over in `PayloadAttestationData.inclusion_list_unsatisfied`. Fork choice
+does not consult it directly; see `payload_inclusion_list_unsatisfied`.
 
 *Note*: A payload whose slot is not an enforcement slot is unconstrained and is
 recorded as satisfying the constraints.
@@ -316,7 +316,7 @@ def record_payload_inclusion_list_satisfaction(
 
 *Note*: This is the node's local determination, used by PTC members when
 constructing `PayloadAttestationData`. Fork choice consults
-`payload_inclusion_list_satisfaction` instead.
+`payload_inclusion_list_unsatisfied` instead.
 
 ```python
 def is_payload_inclusion_list_satisfied(store: Store, root: Root) -> bool:
@@ -335,7 +335,7 @@ def is_payload_inclusion_list_satisfied(store: Store, root: Root) -> bool:
     return store.payload_inclusion_list_satisfaction[root]
 ```
 
-### New `payload_inclusion_list_satisfaction`
+### New `payload_inclusion_list_unsatisfied`
 
 *Note*: Inclusion list satisfaction is a subjective judgement: it depends on
 which inclusion lists a node received before the view freeze deadline, and on an
@@ -347,35 +347,33 @@ that a boundary-timing disagreement or a single client's differing evaluation of
 `is_inclusion_list_satisfied` produces a minority vote rather than a fork choice
 split.
 
-*Note*: The polarity mirrors `should_build_on_full`. Fork choice declines to
-extend a payload only when a threshold of the PTC affirmatively reports the
-constraints unsatisfied. It does **not** require a positive quorum to extend.
-This is fail-open with respect to PTC participation: suppressing PTC votes lets
-an unsatisfying payload be extended. That is the deliberate trade. Requiring a
-positive quorum would make every inclusion list enforcement slot fail closed on
-low PTC participation, converting a censorship-resistance mechanism into a
-liveness dependency -- which is the failure mode this change exists to remove.
-Suppressing a PTC majority already defeats payload timeliness and data
-availability, so this adds no new attack that the surrounding mechanism does not
-already assume away.
+*Note*: Fork choice declines to extend a payload only when a threshold of the
+PTC affirmatively reports the constraints unsatisfied. It does **not** require a
+positive quorum to extend. This is fail-open with respect to PTC participation:
+suppressing PTC votes lets an unsatisfying payload be extended. That is the
+deliberate trade. Requiring a positive quorum would make every inclusion list
+enforcement slot fail closed on low PTC participation, converting a
+censorship-resistance mechanism into a liveness dependency -- which is the
+failure mode this change exists to remove. Suppressing a PTC majority already
+defeats payload timeliness and data availability, so this adds no new attack
+that the surrounding mechanism does not already assume away.
 
 ```python
-def payload_inclusion_list_satisfaction(store: Store, root: Root, satisfied: bool) -> bool:
+def payload_inclusion_list_unsatisfied(store: Store, root: Root) -> bool:
     """
-    Return whether the execution payload for the beacon block with root ``root``
-    is considered to satisfy the inclusion list constraints (or not, when
-    ``satisfied`` is ``False``), taking into consideration local availability and
-    PTC votes.
+    Return whether a threshold of the PTC affirmatively reported that the
+    execution payload for the beacon block with root ``root`` failed the
+    inclusion list constraints.
     """
     # The beacon block root must be known
-    assert root in store.payload_inclusion_list_satisfaction_vote
+    assert root in store.payload_inclusion_list_unsatisfied_vote
 
-    # If the payload is not locally available, no judgement can be formed
+    # If the payload is not locally available, it cannot be extended
     if not is_payload_verified(store, root):
-        return not satisfied
+        return True
 
-    votes = store.payload_inclusion_list_satisfaction_vote[root]
-    return sum(vote == satisfied for vote in votes) > INCLUSION_LIST_SATISFACTION_THRESHOLD
+    votes = store.payload_inclusion_list_unsatisfied_vote[root]
+    return sum(bool(vote) for vote in votes) > INCLUSION_LIST_UNSATISFIED_THRESHOLD
 ```
 
 ### Modified `should_extend_payload`
@@ -389,7 +387,7 @@ def should_extend_payload(store: Store, root: Root) -> bool:
     if not is_payload_verified(store, root):
         return False
     # [New in Heze:EIP7805]
-    if payload_inclusion_list_satisfaction(store, root, satisfied=False):
+    if payload_inclusion_list_unsatisfied(store, root):
         return False
     proposer_root = store.proposer_boost_root
     payload_is_timely = payload_timeliness(store, root, timely=True)
@@ -518,7 +516,7 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
     store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE
     store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE
     # [New in Heze:EIP7805]
-    store.payload_inclusion_list_satisfaction_vote[block_root] = [None] * PTC_SIZE
+    store.payload_inclusion_list_unsatisfied_vote[block_root] = [None] * PTC_SIZE
 
     # Notify the store about the payload_attestations in the block
     notify_ptc_messages(store, state, block.body.payload_attestations)
@@ -584,12 +582,12 @@ def on_payload_attestation_message(
     payload_timeliness_vote = store.payload_timeliness_vote[data.beacon_block_root]
     payload_data_availability_vote = store.payload_data_availability_vote[data.beacon_block_root]
     # [New in Heze:EIP7805]
-    inclusion_list_vote = store.payload_inclusion_list_satisfaction_vote[data.beacon_block_root]
+    inclusion_list_vote = store.payload_inclusion_list_unsatisfied_vote[data.beacon_block_root]
     for ptc_index in ptc_indices:
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
         # [New in Heze:EIP7805]
-        inclusion_list_vote[ptc_index] = data.inclusion_list_satisfied
+        inclusion_list_vote[ptc_index] = data.inclusion_list_unsatisfied
 ```
 
 ### Modified `on_execution_payload_envelope`

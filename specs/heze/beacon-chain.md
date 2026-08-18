@@ -118,9 +118,16 @@ class SignedInclusionList(Container):
 
 #### `PayloadAttestationData`
 
-*Note*: `PayloadAttestationData` is extended with `inclusion_list_satisfied` so
-that the PTC's view on inclusion list satisfaction is aggregated in exactly the
-same way as its view on payload timeliness and data availability.
+*Note*: `PayloadAttestationData` is extended with `inclusion_list_unsatisfied`
+so that the PTC's view on inclusion list satisfaction is aggregated in exactly
+the same way as its view on payload timeliness and data availability.
+
+*Note*: The field is stated negatively so that its zero value is inert. A vote
+of `True` is an affirmative accusation that the payload omitted a transaction it
+could have included; `False` is the absence of an accusation, which is also what
+a member votes when it cannot form a judgement. Naming the field positively
+would make the SSZ default an accusation, so that any construction path which
+neglects to set it would silently withhold a payload.
 
 ```python
 class PayloadAttestationData(Container):
@@ -129,7 +136,7 @@ class PayloadAttestationData(Container):
     payload_present: Boolean
     blob_data_available: Boolean
     # [New in Heze:EIP7805]
-    inclusion_list_satisfied: Boolean
+    inclusion_list_unsatisfied: Boolean
 ```
 
 #### `ExecutionPayloadBid`
